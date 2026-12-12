@@ -1,0 +1,13 @@
+1	true
+0	false
+true	true
+false	false
+	error
+yes	error
+on	error
+TRUE	error
+True	error
+2	error
+ true	error
+false 	error
+٠	error

@@ -1,0 +1,15 @@
+[package]
+name = "typed-env-python"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+test = false
+doctest = false
+
+[dependencies]
+pyo3 = { version = "0.29.2", features = ["abi3-py310"] }
+typed_env = { package = "forge-typed-env", path = ".." }

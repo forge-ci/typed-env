@@ -1,0 +1,30 @@
+[build-system]
+requires = ["soldr>=0.9.65"]
+build-backend = "soldr"
+
+[project]
+name = "forge-typed-env"
+version = "0.1.0"
+description = "Typed environment snapshots and compiler child settings"
+readme = "README.md"
+requires-python = ">=3.10"
+
+[tool.maturin]
+manifest-path = "bindings/Cargo.toml"
+python-source = "python"
+module-name = "typed_env._native"
+features = ["pyo3/extension-module"]
+include = [{ path = "rust-toolchain.toml", format = "sdist" }]
+
+[tool.ruff.lint]
+extend-select = ["I"]
+
+[tool.ruff]
+target-version = "py310"
+extend-exclude = ["python/typed_env/generated.py"]
+
+[tool.basedpyright]
+typeCheckingMode = "basic"
+extraPaths = ["python"]
+include = ["python/typed_env", "tests", "tools", "examples"]
+pythonVersion = "3.11"

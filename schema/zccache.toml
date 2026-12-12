@@ -1,0 +1,18 @@
+schema_version = 1
+contract = "0.1"
+component = "Zccache"
+prefix = "ZCCACHE_"
+
+[key.DISABLE]
+type = "bool"
+default = false
+flag = "disable"
+help = "Bypass the compiler cache."
+
+[key.CACHE_TEST_BINS]
+type = "bool"
+default = false
+flag = "cache-test-bins"
+access = "read_write"
+child = ["compiler"]
+help = "Permit caching test harnesses."
