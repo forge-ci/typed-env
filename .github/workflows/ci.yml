@@ -13,6 +13,25 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up soldr
+        uses: forge-ci/setup-soldr@v0
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          python-version: "3.12"
+          enable-cache: true
+
+      - name: Lint Rust and Python (soldr lint)
+        run: soldr lint --check
+
   rust:
     name: Rust
     runs-on: ubuntu-24.04
@@ -20,23 +39,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@master
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
+      - name: Set up soldr
+        uses: forge-ci/setup-soldr@v0
 
       - name: Check generated schema files
         run: python3 tools/generate.py --check
 
-      - name: Check Rust formatting
-        run: cargo fmt --check
-
       - name: Run Rust workspace tests
-        run: cargo test --workspace --locked -- --quiet
+        run: soldr cargo test --workspace --locked -- --quiet
 
       - name: Run Rust example
-        run: cargo run --locked --example compiler
+        run: soldr cargo run --locked --example compiler
 
   dylint:
     name: Dylint
@@ -49,11 +62,6 @@ jobs:
         working-directory: dylint
         run: rustup show active-toolchain
 
-      - name: Cache Dylint Cargo artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: dylint
-
       - name: Run Dylint tests
         working-directory: dylint
         run: cargo test --locked -- --quiet
@@ -65,11 +73,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Rust toolchain
-        uses: dtolnay/rust-toolchain@master
-
-      - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
+      - name: Set up soldr
+        uses: forge-ci/setup-soldr@v0
 
       - name: Set up uv
         uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
@@ -80,18 +85,9 @@ jobs:
       - name: Build wheel and install dev environment
         run: |
           uv venv --python 3.12
-          uv run --no-project --with "soldr>=0.9.65" soldr wheel
+          soldr wheel
           uv pip install target/wheels/*.whl
           uv pip install --group dev
-
-      - name: Ruff check
-        run: .venv/bin/ruff check .
-
-      - name: Ruff format check
-        run: .venv/bin/ruff format --check .
-
-      - name: Basedpyright
-        run: .venv/bin/basedpyright --threads
 
       - name: Pytest
         run: .venv/bin/pytest -q

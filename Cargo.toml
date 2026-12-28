@@ -17,3 +17,6 @@ exclude = ["dylint"]
 
 [workspace.metadata.dylint]
 libraries = [{ path = "dylint" }]
+
+[workspace.metadata.soldr.lint]
+steps = ["fmt", "clippy", "python"]

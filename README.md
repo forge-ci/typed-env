@@ -22,9 +22,7 @@ python -m unittest discover -s tests
 python -m typed_env.lint examples/compiler.py
 soldr cargo run --example compiler
 python examples/compiler.py
-ruff check .
-ruff format --check .
-uvx basedpyright
+python3 tools/lint.py # soldr lint --check (Rust + Python) with zccache fp caching
 ```
 
 Run `python3 tools/generate.py` after editing [the schema](schema/zccache.toml).
