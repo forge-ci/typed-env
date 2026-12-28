@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Client-side cached `soldr lint --check` runner for forge-ci/typed-env.
 
-Covers BOTH Rust (fmt, clippy) and Python (ruff format, ruff check, basedpyright)
+Covers BOTH Rust (fmt, clippy) and Python (ruff format, ruff check, pyrighter)
 via `[workspace.metadata.soldr.lint]` + `pyproject.toml`, cached client-side with
 `zccache fp` two-layer fingerprinting (`.cache/soldr-lint-fp.json`).
 """

@@ -10,7 +10,12 @@ readme = "README.md"
 requires-python = ">=3.10"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.15", "basedpyright>=1.31", "soldr>=0.9.65"]
+dev = [
+    "pytest>=8",
+    "ruff>=0.15",
+    "pyrighter @ https://github.com/forge-ci/pyrighter/releases/download/v0.3.0/pyrighter-0.3.0-py3-none-any.whl",
+    "soldr>=0.9.65",
+]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
@@ -30,7 +35,7 @@ select = ["E4", "E7", "E9", "F", "I"]
 target-version = "py310"
 extend-exclude = ["python/typed_env/generated.py"]
 
-[tool.basedpyright]
+[tool.pyrighter]
 typeCheckingMode = "basic"
 extraPaths = ["python"]
 include = ["python/typed_env", "tests", "tools", "examples"]

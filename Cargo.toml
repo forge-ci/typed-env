@@ -20,3 +20,14 @@ libraries = [{ path = "dylint" }]
 
 [workspace.metadata.soldr.lint]
 steps = ["fmt", "clippy", "python"]
+extra = [
+  [
+    "uvx",
+    "--from",
+    "https://github.com/forge-ci/pyrighter/releases/download/v0.3.0/pyrighter-0.3.0-py3-none-any.whl",
+    "pyrighter",
+  ],
+]
+
+[workspace.metadata.soldr.lint.python]
+basedpyright = { mode = "off" }
