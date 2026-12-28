@@ -9,7 +9,7 @@ import argparse
 import hashlib
 import json
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import TypedDict, TypeVar
@@ -63,25 +63,16 @@ class KeyRecord(TypedDict):
     visibility: str
 
 
-@dataclass(frozen=True)
-class _RawKeyFields:
-    help: str
-    default: bool
-    type: str = KeyType.BOOL.value
-    flag: str | None = None
-    access: str = KeyAccess.READ.value
-    child: list[str] = field(default_factory=list)
-    owner: str = KeyOwner.OWNED.value
-    visibility: str = KeyVisibility.PUBLIC.value
+_SCHEMA_KEYS = frozenset({"component", "prefix", "contract", "schema_version", "key"})
+_KEY_REQUIRED_FIELDS = frozenset({"help", "default"})
+_KEY_ALLOWED_FIELDS = frozenset(
+    {"help", "default", "type", "flag", "access", "child", "owner", "visibility"}
+)
 
 
-@dataclass(frozen=True)
-class _RawSchema:
-    component: str
-    prefix: str
-    contract: str
-    schema_version: int
-    key: dict[str, dict[str, object]]
+# pyrighter: edge -- wire serialization helper for ChildTarget
+def _child_target_wire(target: ChildTarget) -> str:
+    return target.value
 
 
 @dataclass(frozen=True)
@@ -138,92 +129,124 @@ def _parse_enum(enum_cls: type[_E], value: object, context: str) -> _E:
         raise ValueError(context) from exc
 
 
-def load_schema(raw: bytes) -> EnvSchema:
+def parse_schema(raw: bytes) -> EnvSchema:
     parsed = tomllib.loads(raw.decode())
-    try:
-        raw_schema = _RawSchema(**parsed)
-    except TypeError as exc:
-        raise ValueError("unsupported pilot schema") from exc
+    if set(parsed.keys()) != _SCHEMA_KEYS:
+        raise ValueError("unsupported pilot schema")
+
+    raw_component = parsed["component"]
+    raw_prefix = parsed["prefix"]
+    raw_contract = parsed["contract"]
+    raw_schema_version = parsed["schema_version"]
+    raw_keys = parsed["key"]
 
     if (
-        not isinstance(raw_schema.key, dict)
-        or not raw_schema.key
-        or not isinstance(raw_schema.component, str)
-        or not _COMPONENT_RE.fullmatch(raw_schema.component)
-        or not isinstance(raw_schema.prefix, str)
-        or (raw_schema.prefix != "" and not _PREFIX_RE.fullmatch(raw_schema.prefix))
-        or type(raw_schema.schema_version) is not int
-        or raw_schema.schema_version != 1
+        not isinstance(raw_keys, dict)
+        or not raw_keys
+        or not isinstance(raw_component, str)
+        or not _COMPONENT_RE.fullmatch(raw_component)
+        or not isinstance(raw_prefix, str)
+        or (raw_prefix != "" and not _PREFIX_RE.fullmatch(raw_prefix))
+        or type(raw_schema_version) is not int
+        or raw_schema_version != 1
     ):
         raise ValueError("unsupported pilot schema")
 
-    contract = _parse_enum(
-        SchemaContract, raw_schema.contract, "unsupported pilot schema"
-    )
+    contract = _parse_enum(SchemaContract, raw_contract, "unsupported pilot schema")
 
     keys: list[Key] = []
-    for suffix, fields in raw_schema.key.items():
-        if not _SUFFIX_RE.fullmatch(suffix):
-            raise ValueError(suffix)
+    for suffix, fields in raw_keys.items():
+        if not isinstance(suffix, str) or not _SUFFIX_RE.fullmatch(suffix):
+            raise ValueError(str(suffix))
         if not isinstance(fields, dict):
             raise ValueError(suffix)
-        try:
-            raw_key = _RawKeyFields(**fields)  # pyright: ignore[reportArgumentType]
-        except TypeError as exc:
-            raise ValueError(raw_schema.prefix + suffix) from exc
-
-        name = raw_schema.prefix + suffix
-        symbol = suffix.title().replace("_", "")
-        key_type = _parse_enum(KeyType, raw_key.type, name)
-        owner = _parse_enum(KeyOwner, raw_key.owner, name)
-        visibility = _parse_enum(KeyVisibility, raw_key.visibility, name)
-        access = _parse_enum(KeyAccess, raw_key.access, name)
-        if not isinstance(raw_key.child, list):
+        name = raw_prefix + suffix
+        field_names = set(fields.keys())
+        if not _KEY_REQUIRED_FIELDS.issubset(field_names) or not field_names.issubset(
+            _KEY_ALLOWED_FIELDS
+        ):
             raise ValueError(name)
-        children = tuple(_parse_enum(ChildTarget, item, name) for item in raw_key.child)
 
-        key = Key(
-            name=name,
-            symbol=symbol,
-            default=raw_key.default,
-            help=raw_key.help,
-            flag=raw_key.flag,
-            access=access,
-            child=children,
-            type=key_type,
-            owner=owner,
-            visibility=visibility,
-            prefix=raw_schema.prefix,
+        raw_help = fields["help"]
+        raw_default = fields["default"]
+        raw_flag = fields.get("flag")
+        raw_type = fields.get("type")
+        raw_owner = fields.get("owner")
+        raw_visibility = fields.get("visibility")
+        raw_access = fields.get("access")
+        raw_child = fields.get("child", [])
+
+        symbol = suffix.title().replace("_", "")
+        key_type = (
+            KeyType.BOOL if raw_type is None else _parse_enum(KeyType, raw_type, name)
         )
+        owner = (
+            KeyOwner.OWNED
+            if raw_owner is None
+            else _parse_enum(KeyOwner, raw_owner, name)
+        )
+        visibility = (
+            KeyVisibility.PUBLIC
+            if raw_visibility is None
+            else _parse_enum(KeyVisibility, raw_visibility, name)
+        )
+        access = (
+            KeyAccess.READ
+            if raw_access is None
+            else _parse_enum(KeyAccess, raw_access, name)
+        )
+        if not isinstance(raw_child, list):
+            raise ValueError(name)
+        children = tuple(_parse_enum(ChildTarget, item, name) for item in raw_child)
+
         if (
-            type(key.default) is not bool
-            or (key.access, key.child)
+            type(raw_default) is not bool
+            or (access, children)
             not in (
                 (KeyAccess.READ, ()),
                 (KeyAccess.READ_WRITE, (ChildTarget.COMPILER,)),
             )
-            or not isinstance(key.help, str)
-            or not key.help
-            or not key.help.isprintable()
-            or "|" in key.help
+            or not isinstance(raw_help, str)
+            or not raw_help
+            or not raw_help.isprintable()
+            or "|" in raw_help
             or (
-                key.flag is not None
-                and (not isinstance(key.flag, str) or not _FLAG_RE.fullmatch(key.flag))
+                raw_flag is not None
+                and (not isinstance(raw_flag, str) or not _FLAG_RE.fullmatch(raw_flag))
             )
             or any(
-                k.symbol == symbol or (key.flag and key.flag == k.flag) for k in keys
+                k.symbol == symbol or (raw_flag and raw_flag == k.flag) for k in keys
             )
         ):
-            raise ValueError(key.name)
-        keys.append(key)
+            raise ValueError(name)
+
+        keys.append(
+            Key(
+                name=name,
+                symbol=symbol,
+                default=raw_default,
+                help=raw_help,
+                flag=raw_flag,
+                access=access,
+                child=children,
+                type=key_type,
+                owner=owner,
+                visibility=visibility,
+                prefix=raw_prefix,
+            )
+        )
 
     return EnvSchema(
-        component=raw_schema.component,
-        prefix=raw_schema.prefix,
+        component=raw_component,
+        prefix=raw_prefix,
         contract=contract,
-        schema_version=raw_schema.schema_version,
+        schema_version=raw_schema_version,
         keys=tuple(keys),
     )
+
+
+def load_schema(raw: bytes) -> EnvSchema:
+    return parse_schema(raw)
 
 
 def load(raw: bytes) -> list[Key]:
@@ -257,7 +280,7 @@ def render(raw: bytes, *, out_dir: Path = ROOT) -> dict[Path, str]:
         default = str(k.default).lower()
         rust.append(f'    {k.symbol} => ("{k.name}", {default}, {flag}, {help_text}),')
         py.append(f'    {k.suffix} = "{k.name}"')
-        child_names = ", ".join(target.value for target in k.child) or "—"
+        child_names = ", ".join(_child_target_wire(target) for target in k.child) or "—"
         docs.append(
             f"{k.name} | {default} | {'--' + k.flag if k.flag else '—'} | "
             f"{child_names} | {k.help}"

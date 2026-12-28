@@ -15,6 +15,7 @@ if sysconfig.get_config_var("Py_GIL_DISABLED"):
 from . import _native  # noqa: E402
 
 
+# pyrighter: edge -- Rust FFI wire serialization for Zccache
 def _name(key: Zccache) -> str:
     if not isinstance(key, Zccache):
         raise TypeError("expected Zccache")
@@ -22,7 +23,7 @@ def _name(key: Zccache) -> str:
 
 
 def _dest(key: Zccache) -> str:
-    return f"_typed_env_{key.value}"
+    return f"_typed_env_{_name(key)}"
 
 
 def add_flags(parser: argparse.ArgumentParser) -> None:
@@ -52,7 +53,7 @@ class Snapshot:
             []
             if cli is None
             else [
-                (key.value, getattr(cli, _dest(key)))
+                (_name(key), getattr(cli, _dest(key)))
                 for key in FLAGS
                 if hasattr(cli, _dest(key))
             ]
