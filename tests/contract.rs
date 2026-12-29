@@ -40,6 +40,8 @@ fn rejects_all_invalid_values_without_echoing_them() {
 }
 
 #[test]
+// Inspect the resulting command directly to test ChildEnv replacement.
+#[cfg_attr(dylint_lib = "typed_env_lints", expect(raw_env_access))]
 fn cli_wins_and_child_is_cleared() {
     let cli = typed_env::add_flags(clap::Command::new("test"))
         .try_get_matches_from(["test", "--disable", "true"])

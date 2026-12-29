@@ -19,7 +19,7 @@ exclude = ["dylint"]
 libraries = [{ path = "dylint" }]
 
 [workspace.metadata.soldr.lint]
-steps = ["fmt", "clippy", "python"]
+steps = ["fmt", "clippy", "dylint", "python"]
 extra = [
   [
     "uvx",
@@ -31,3 +31,6 @@ extra = [
 
 [workspace.metadata.soldr.lint.python]
 basedpyright = { mode = "off" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(dylint_lib, values("typed_env_lints"))'] }

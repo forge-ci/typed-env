@@ -13,8 +13,32 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  verify:
+    name: Verify lint attestation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      skip_lint: ${{ steps.verify.outputs.skip_lint }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: forge-ci/ci.yml
+          ref: f89084d7683fd3313f7850b40ba4ee81337d3cd5
+          path: .ci-lint
+          persist-credentials: false
+      - id: verify
+        env:
+          PYTHONPATH: .ci-lint
+        run: python3 -P -m ci_lint local-gate verify --repo . --trust --github-output
+
   lint:
     name: Lint
+    needs: [verify]
+    if: ${{ needs.verify.outputs.skip_lint != 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -51,20 +75,9 @@ jobs:
       - name: Run Rust example
         run: soldr cargo run --locked --example compiler
 
-  dylint:
-    name: Dylint
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install Dylint toolchain
+      - name: Run Dylint library unit tests
         working-directory: dylint
-        run: rustup show active-toolchain
-
-      - name: Run Dylint tests
-        working-directory: dylint
-        run: cargo test --locked -- --quiet
+        run: env -u RUSTUP_TOOLCHAIN soldr cargo test --locked -- --quiet
 
   python:
     name: Python

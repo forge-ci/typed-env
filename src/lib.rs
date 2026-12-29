@@ -85,6 +85,8 @@ pub struct Snapshot(BTreeMap<Zccache, bool>);
 
 impl Snapshot {
     /// Call once before worker threads start.
+    // Snapshot is the boundary that reads the process environment.
+    #[cfg_attr(dylint_lib = "typed_env_lints", expect(raw_env_access))]
     pub fn capture(cli: &[(Zccache, bool)]) -> Result<Self, Vec<Zccache>> {
         Self::resolve(std::env::vars_os(), cli)
     }
@@ -167,6 +169,8 @@ impl ChildEnv {
             .iter()
             .map(|(&key, &value)| (Zccache::from(key).name(), if value { "1" } else { "0" }))
     }
+    // ChildEnv owns replacement of the child process environment.
+    #[cfg_attr(dylint_lib = "typed_env_lints", expect(raw_env_access))]
     pub fn apply(&self, command: &mut Command) {
         command.env_clear().envs(self.pairs());
     }
