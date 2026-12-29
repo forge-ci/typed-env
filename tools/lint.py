@@ -9,6 +9,7 @@ via `[workspace.metadata.soldr.lint]` + `pyproject.toml`, cached client-side wit
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -62,7 +63,7 @@ def main(argv: list[str]) -> int:
             zccache = None
 
     cmd = ["soldr", "lint", "--check"]
-    print(f"$ {' '.join(cmd)}", flush=True)
+    print(f"$ {shlex.join(cmd)}", flush=True)
     rc = subprocess.run(cmd, cwd=ROOT, timeout=600, check=False).returncode
     if zccache is not None:
         _fp_mark(zccache, rc == 0)

@@ -13,7 +13,7 @@ requires-python = ">=3.10"
 dev = [
     "pytest>=8",
     "ruff>=0.15",
-    "pyrighter @ https://github.com/forge-ci/pyrighter/releases/download/v0.3.0/pyrighter-0.3.0-py3-none-any.whl",
+    "pyrighter @ https://github.com/forge-ci/pyrighter/releases/download/v0.4.0/pyrighter-0.4.0-py3-none-any.whl",
     "soldr>=0.9.65",
 ]
 
