@@ -15,6 +15,13 @@ members = ["bindings"]
 default-members = ["."]
 exclude = ["dylint"]
 
+[workspace.lints.clippy]
+disallowed_types = "deny"
+disallowed_methods = "deny"
+
+[lints]
+workspace = true
+
 [workspace.metadata.dylint]
 libraries = [{ path = "dylint" }]
 

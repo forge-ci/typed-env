@@ -13,3 +13,6 @@ doctest = false
 [dependencies]
 pyo3 = { version = "0.29.2", features = ["abi3-py310"] }
 typed_env = { package = "forge-typed-env", path = ".." }
+
+[lints]
+workspace = true
