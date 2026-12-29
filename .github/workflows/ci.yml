@@ -77,7 +77,7 @@ jobs:
 
       - name: Run Dylint library unit tests
         working-directory: dylint
-        run: soldr cargo test --locked -- --quiet
+        run: env -u RUSTUP_TOOLCHAIN soldr cargo test --locked -- --quiet
 
   python:
     name: Python
