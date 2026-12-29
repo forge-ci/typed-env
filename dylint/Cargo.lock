@@ -76,9 +76,9 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 
 [[package]]
 name = "dylint_internal"
-version = "6.2.0"
+version = "6.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1b23bb0eed3a1137546ae2bfda5e76aa83454bfd852cf7ca63d43ceeef6216d7"
+checksum = "90467ae6b800f0de387561d408b1efd8f5bc823164bc44837f6667fb839172bd"
 dependencies = [
  "anyhow",
  "cargo_metadata",
@@ -96,9 +96,9 @@ dependencies = [
 
 [[package]]
 name = "dylint_linting"
-version = "6.2.0"
+version = "6.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82f139abf7237e111749e13461e10345e390a21cf6be465247194aff974d278f"
+checksum = "f3c817ce1d630511f40ed52982013fd28feb9b5ec20700a5d1e10dbeb4225172"
 dependencies = [
  "cargo_metadata",
  "dylint_internal",
