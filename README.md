@@ -9,7 +9,7 @@ for the supported surface, and [Rust](examples/compiler.rs) and
 
 ## Local checks
 
-Use Python 3.11+ for the TOML generator. The wheel supports GIL-enabled CPython 3.10+.
+Use Python 3.11+ for the generator, lint helper and tests. The wheel supports GIL-enabled CPython 3.10+.
 Run from the repository root with a fresh virtual environment.
 
 ```sh
@@ -34,7 +34,9 @@ and environment. The key includes empty directories because Ruff uses them
 to classify imports. It also covers Clippy configuration in ancestors of the
 workspace and of `CLIPPY_CONF_DIR`, plus rustfmt and Ruff discovery paths.
 Ruff’s file cache uses the full content fingerprint, including inherited
-Ruff policy, so restored timestamps cannot hide edits. Dynamic Ruff extensions
+Ruff policy, so restored timestamps cannot hide edits. Local entries accumulate
+under `~/.cache/typed-env-lint/ruff/`. You can clear that directory between
+runs to reclaim space. Dynamic Ruff extensions
 and Cargo configurations with includes or `[env].CLIPPY_CONF_DIR` run without
 wrapper reuse. Cargo resolves those overrides with fresh Soldr verdicts.
 When an external Clippy
