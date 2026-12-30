@@ -62,7 +62,15 @@ jobs:
           # Stabilize source-root directory discovery before the first build.
           mkdir -p target
           python3 tools/lint.py
-          python3 tools/lint.py | grep -F 'soldr lint --check: cache hit'
+          # Show real reuse when available. A new miss must still run lint.
+          if [[ -s "$TYPED_ENV_LINT_DIR/success" ]]; then
+            python3 tools/lint.py
+          fi
+          # Real policy may require a fresh check. Assert warm reuse and
+          # successful fallback independently in controlled temporary repos.
+          PYTHONPATH=tests python3 -m unittest -v \
+            test_lint_cache.LintCacheTest.test_ci_reuse_and_failure \
+            test_lint_cache.LintCacheTest.test_ci_uncached_fallback
           cp dylint/Cargo.toml "$TYPED_ENV_LINT_DIR/original"
           trap 'cp "$TYPED_ENV_LINT_DIR/original" dylint/Cargo.toml' EXIT
           echo '[invalid-lint-probe' >> dylint/Cargo.toml

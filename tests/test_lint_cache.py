@@ -34,6 +34,10 @@ class LintCacheTest(unittest.TestCase):
         self.env = dict(
             os.environ,
             CI="true",
+            HOME=str(base),
+            XDG_CONFIG_HOME=str(base / ".config"),
+            CARGO_HOME=str(base / ".cargo"),
+            SOLDR_HOME=str(base / ".soldr"),
             TYPED_ENV_LINT_DIR=str(self.cache),
             PATH=f"{base}{os.pathsep}{os.environ['PATH']}",
             RUNS=str(self.runs),
@@ -57,8 +61,14 @@ class LintCacheTest(unittest.TestCase):
         return result.stdout
 
     def test_ci_reuse_and_failure(self) -> None:
+        # Exercise the supported policy without inheriting checkout overrides.
+        (self.root / "pyproject.toml").write_text(
+            '[tool.ruff]\ntarget-version = "py310"\n'
+            'extend-exclude = ["python/typed_env/generated.py"]\n'
+            '[tool.ruff.lint]\nselect = ["E4", "E7", "E9", "F", "I"]\n'
+        )
         self.check(1)
-        self.check(1)
+        self.assertIn("soldr lint --check: cache hit", self.check(1))
         stamp = self.source.stat()
         self.source.write_text("bad")
         os.utime(self.source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
@@ -152,7 +162,7 @@ class LintCacheTest(unittest.TestCase):
                 self.check(2 * i + 2, status=7)
 
     def test_ruff_import_discovery(self) -> None:
-        shutil.copy("pyproject.toml", self.root)
+        (self.root / "pyproject.toml").write_text('[tool.ruff.lint]\nselect = ["I"]\n')
         imports = self.root / "example.py"
         imports.write_text("import assets\nimport thirdparty\n")
         self.use_ruff()
@@ -245,3 +255,41 @@ class LintCacheTest(unittest.TestCase):
         self.check(1)
         policy.write_text("msrv = 'bad!'\n")
         self.check(2, status=7)
+
+    def test_external_ruff_source_root(self) -> None:
+        self.use_ruff()
+        external = self.root.parent / "external"
+        external.mkdir()
+        (self.root / "pyproject.toml").write_text(
+            '[tool.ruff]\nsrc = ["../external"]\n'
+        )
+        (self.root / "example.py").write_text("import assets\nimport thirdparty\n")
+        self.check(1)
+        package = external / "assets"
+        package.mkdir()
+        self.assertIn("I001", self.check(2, status=1))
+        package.rename(external / "unrelated")
+        self.check(3)
+        self.check(4)
+
+    def test_inherited_ruff_source_root(self) -> None:
+        self.use_ruff()
+        external = self.root.parent / "dependencies"
+        external.mkdir()
+        package = external / "assets"
+        package.mkdir()
+        (self.root / "ruff.toml").write_text('extend = "../base.toml"\n')
+        (self.root.parent / "base.toml").write_text(f'src = ["{external}"]\n')
+        (self.root / "example.py").write_text("import thirdparty\n\nimport assets\n")
+        self.check(1)
+        package.rename(external / "unrelated")
+        self.assertIn("I001", self.check(2, status=1))
+
+    def test_ci_uncached_fallback(self) -> None:
+        cargo = self.root / ".cargo"
+        cargo.mkdir()
+        (cargo / "config.toml").write_text('[env]\nCLIPPY_CONF_DIR = "../policy"\n')
+        self.check(1)
+        self.check(2)
+        self.source.write_text("bad")
+        self.check(3, status=9)
