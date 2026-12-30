@@ -45,6 +45,17 @@ def parse_ruff_parent(path: Path) -> str | None:
         config = tool.get("ruff", {})
     if not isinstance(config, dict):
         raise OSError("invalid Ruff settings")
+    # Only reuse the discovery model exercised by this repo. In particular,
+    # src (including globs), namespace-packages and cache-dir can point at
+    # inputs or mutable cache state outside our walk. Check inherited files too.
+    supported = {"extend", "target-version", "extend-exclude", "lint"}
+    lint = config.get("lint", {})
+    if (
+        config.keys() - supported
+        or not isinstance(lint, dict)
+        or lint.keys() - {"select"}
+    ):
+        raise OSError("custom Ruff settings require fresh lint")
     value = config.get("extend")
     if value is None or isinstance(value, str):
         return value
