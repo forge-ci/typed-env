@@ -155,14 +155,7 @@ class LintCacheTest(unittest.TestCase):
         shutil.copy("pyproject.toml", self.root)
         imports = self.root / "example.py"
         imports.write_text("import assets\nimport thirdparty\n")
-        self.env["PATH"] = os.pathsep.join(
-            [str(self.tool.parent), str(Path(sys.executable).parent), self.env["PATH"]]
-        )
-        self.tool.write_text(
-            self.tool.read_text().replace(
-                "exit 0", "exec ruff check --select I001 example.py"
-            )
-        )
+        self.use_ruff()
         (self.root / "src").mkdir()
         self.check(1)
         self.check(1)
@@ -198,3 +191,57 @@ class LintCacheTest(unittest.TestCase):
         self.check(1)
         (metadata / "info" / "exclude").write_text("example.py\n")
         self.check(2)
+
+    def use_ruff(self, flags: str = "--select I001") -> None:
+        self.env["PATH"] = os.pathsep.join(
+            [str(self.tool.parent), str(Path(sys.executable).parent), self.env["PATH"]]
+        )
+        self.tool.write_text(
+            self.tool.read_text().replace(
+                "exit 0", f"exec ruff check {flags} example.py"
+            )
+        )
+
+    def test_ruff_restored_timestamp(self) -> None:
+        self.use_ruff()
+        source = self.root / "example.py"
+        source.write_text("import os\nimport sys\n")
+        stamp = source.stat()
+        self.check(1)
+        self.check(1)
+        source.write_text("import sys\nimport os\n")
+        os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        self.assertIn("I001", self.check(2, status=1))
+
+    def test_inherited_ruff_policy(self) -> None:
+        self.use_ruff("")
+        (self.root / "example.py").write_text("import sys\nimport os\n")
+        (self.root / "pyproject.toml").write_text(
+            '[tool.ruff]\nextend = "../base.toml"\n'
+        )
+        (self.root.parent / "base.toml").write_text('extend = "policy.toml"\n')
+        policy = self.root.parent / "policy.toml"
+        policy.write_text('lint.select = ["E4"]\n')
+        self.check(1)
+        self.check(1)
+        policy.write_text('lint.select = ["I001"]\n')
+        self.assertIn("I001", self.check(2, status=1))
+
+    def test_cargo_clippy_policy(self) -> None:
+        cargo = self.root / ".cargo"
+        cargo.mkdir()
+        (cargo / "config.toml").write_text(
+            '[env]\nCLIPPY_CONF_DIR = { value = "../policy", relative = true, force = true }\n'
+        )
+        policy = self.root.parent / "policy" / "clippy.toml"
+        policy.parent.mkdir()
+        self.tool.write_text(
+            self.tool.read_text().replace(
+                "exit 0",
+                'test "$SOLDR_VERDICTS" = off && grep -q bad ../policy/clippy.toml && exit 7\nexit 0',
+            )
+        )
+        policy.write_text("msrv = '1.85'\n")
+        self.check(1)
+        policy.write_text("msrv = 'bad!'\n")
+        self.check(2, status=7)
