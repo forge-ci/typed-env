@@ -90,6 +90,10 @@ class LintCacheTest(unittest.TestCase):
         self.env["TYPED_ENV_LINT_DIR"] = str(link)
         self.check(9)
         self.check(10)
+        loop = self.cache.parent / "loop"
+        loop.symlink_to(loop)
+        self.env["TYPED_ENV_LINT_DIR"] = str(loop)
+        self.check(11, "--no-cache")
 
     def test_fresh_job_and_marker_symlink(self) -> None:
         self.check(1)

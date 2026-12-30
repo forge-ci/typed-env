@@ -114,7 +114,7 @@ def main(argv: list[str]) -> int:
                     print("soldr lint --check: cache hit", flush=True)
                     return 0
             marker.write_text("")
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, RuntimeError, subprocess.SubprocessError):
         marker = None
 
     print("$ soldr lint --check", flush=True)
@@ -127,7 +127,7 @@ def main(argv: list[str]) -> int:
                 ) as output:
                     output.write(before.encode())
                 os.replace(output.name, marker)
-        except (OSError, subprocess.SubprocessError):
+        except (OSError, RuntimeError, subprocess.SubprocessError):
             pass  # Cache unavailable. The actual check still determines success.
     return rc
 
