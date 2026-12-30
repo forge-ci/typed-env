@@ -39,7 +39,13 @@ The project names `tools` and `typed_env` as first-party imports and disables
 automatic source-root and same-package discovery. Ruff uses explicit output
 and generated-file exclusions, so local directories and Git ignore preferences
 cannot change import grouping or hide source files. The wrapper only reuses
-results for the reviewed root Ruff settings in `tools/lint.py`. Changed,
+results for the reviewed root Ruff and Pyrighter settings in `tools/lint.py`.
+Output exclusions use checkout-relative paths. For example, the root build
+directory `target/` is excluded while `tests/target/` is fingerprinted because
+Pyrighter analyzes files there, including untracked files. Imports can still
+reach build outputs and installed packages. On a hit the helper reuses the
+other checks and runs the pinned Pyrighter command again. An unrecognized
+Soldr lint plan falls back to the full command. Changed,
 inherited or nested policies run fresh checks. Cargo configurations with
 includes or `[env].CLIPPY_CONF_DIR` also run fresh checks.
 Indirect Cargo policy and external

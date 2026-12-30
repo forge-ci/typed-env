@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.lint import SUPPORTED_RUFF
+from tools.lint import SUPPORTED_PYTHON
 
 
 class LintCacheTest(unittest.TestCase):
@@ -18,10 +18,19 @@ class LintCacheTest(unittest.TestCase):
         base = Path(temp.name)
         self.root = base / "repo"
         self.root.mkdir()
-        (self.root / "pyproject.toml").write_text(SUPPORTED_RUFF)
+        (self.root / "pyproject.toml").write_text(SUPPORTED_PYTHON)
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True, timeout=10)
         (self.root / "tools").mkdir()
         shutil.copy("tools/lint.py", self.root / "tools")
+        # Exercise the same extra-command contract independently of local overrides.
+        (self.root / "Cargo.toml").write_text(
+            "[workspace.metadata.soldr.lint]\n"
+            'steps = ["fmt", "clippy", "dylint", "python"]\n'
+            'extra = [["uvx", "--from", "https://github.com/forge-ci/pyrighter/releases/download/v0.4.0/pyrighter-0.4.0-py3-none-any.whl", "pyrighter"]]\n'
+        )
+        self.uvx = base / "uvx"
+        self.uvx.write_text('#!/bin/sh\ntest "$3" = pyrighter\n')
+        self.uvx.chmod(0o700)
         self.tool = base / "soldr"
         self.tool.write_text(
             "#!/bin/sh\n"
@@ -56,7 +65,7 @@ class LintCacheTest(unittest.TestCase):
             env=self.env,
             capture_output=True,
             encoding="utf-8",
-            timeout=15,
+            timeout=60,
             check=False,
         )
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
@@ -88,7 +97,7 @@ class LintCacheTest(unittest.TestCase):
             2,
         ):
             (self.root / name).write_text(
-                "# changed\n" + (SUPPORTED_RUFF if name == "pyproject.toml" else "")
+                "# changed\n" + (SUPPORTED_PYTHON if name == "pyproject.toml" else "")
             )
             self.check(count)
         self.tool.write_text(self.tool.read_text() + "# upgraded\n")
@@ -311,3 +320,65 @@ class LintCacheTest(unittest.TestCase):
         )
         excludes.write_text("example.py\n")
         self.assertIn("example.py", self.check(1, status=1))
+
+    def use_pyrighter(self) -> None:
+        self.env["PATH"] = os.pathsep.join(
+            [str(self.tool.parent), str(Path(sys.executable).parent), self.env["PATH"]]
+        )
+        self.tool.write_text(self.tool.read_text().replace("exit 0", "exec pyrighter"))
+
+        # Use the already installed dev-group wheel instead of downloading it.
+        self.uvx.write_text(
+            '#!/bin/sh\ntest "$3" = pyrighter || exit 42\nexec pyrighter\n'
+        )
+
+    def test_pyrighter_nested_output_inputs(self) -> None:
+        shutil.copy(".gitignore", self.root)
+        self.use_pyrighter()
+        (self.root / "python/typed_env").mkdir(parents=True)
+        (self.root / "examples").mkdir()
+        folder = self.root / "tests" / "target"
+        folder.mkdir(parents=True)
+        probe = folder / "probe.py"
+        self.check(1)
+        self.assertIn("cache hit", self.check(1))
+
+        probe.write_text('answer: int = "wrong"\n')
+        self.assertIn("reportAssignmentType", self.check(2, status=1))
+        self.assertIn("reportAssignmentType", self.check(3, "--no-cache", status=1))
+        probe.write_text("answer: int = 42\n")
+        self.check(4)
+        self.assertIn("cache hit", self.check(4))
+        probe.write_text('answer: int = "bad"\n')
+        self.assertIn("reportAssignmentType", self.check(5, status=1))
+        probe.write_text("answer: int = 42\n")
+        self.check(6)
+        probe.rename(self.root.parent / "removed.py")
+        self.check(7)
+        self.assertIn("cache hit", self.check(7))
+        self.check(8, "--no-cache")
+
+    def test_custom_type_discovery_runs_fresh(self) -> None:
+        project = self.root / "pyproject.toml"
+        project.write_text(SUPPORTED_PYTHON.replace('["python"]', '["../deps"]'))
+        self.check(1)
+        self.check(2)
+        project.write_text(SUPPORTED_PYTHON)
+        (self.root / "pyrightconfig.json").write_text("{}")
+        self.check(3)
+        self.check(4)
+
+    def test_warm_pyrighter_checks_imports_outside_source_roots(self) -> None:
+        self.use_pyrighter()
+        for name in ("python/typed_env", "tests", "examples", "target"):
+            (self.root / name).mkdir(parents=True)
+        (self.root / "tests/test_local.py").write_text(
+            "from target.probe import answer\nvalue: int = answer\n"
+        )
+        imported = self.root / "target/probe.py"
+        imported.write_text("answer = 42\n")
+        self.check(1)
+        self.assertIn("cache hit", self.check(1))
+        imported.write_text('answer = "wrong"\n')
+        self.assertIn("reportAssignmentType", self.check(1, status=1))
+        self.assertIn("reportAssignmentType", self.check(2, "--no-cache", status=1))

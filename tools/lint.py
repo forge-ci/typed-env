@@ -17,12 +17,14 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 COMMAND = ["soldr", "lint", "--check"]
+# Paths relative to ROOT, never basename globs. In particular, Pyrighter
+# walks output-named directories inside its source and import roots.
 OUTPUTS = {
     ".git",
     ".cache",
     ".venv",
     "target",
-    "__pycache__",
+    "dylint/target",
     ".pytest_cache",
     ".ruff_cache",
 }
@@ -37,7 +39,7 @@ def parse_cargo_indirection(path: Path) -> bool:
 
 # Keep the fast path limited to the reviewed, filesystem-independent policy.
 # A policy change remains valid for Soldr even before reuse is reviewed.
-SUPPORTED_RUFF = """
+SUPPORTED_PYTHON = """
 [tool.ruff]
 target-version = "py310"
 respect-gitignore = false
@@ -53,16 +55,44 @@ select = ["E4", "E7", "E9", "F", "I"]
 [tool.ruff.lint.isort]
 detect-same-package = false
 known-first-party = ["tools", "typed_env"]
+
+[tool.pyrighter]
+typeCheckingMode = "basic"
+extraPaths = ["python"]
+include = ["python/typed_env", "tests", "tools", "examples"]
+pythonVersion = "3.11"
 """
 
 
-def parse_supported_ruff(path: Path) -> bool:
+def parse_supported_python(path: Path) -> bool:
     with path.open("rb") as stream:
         tool = tomllib.load(stream).get("tool", {})
+    supported = tomllib.loads(SUPPORTED_PYTHON)["tool"]
     return (
         isinstance(tool, dict)
-        and tool.get("ruff") == tomllib.loads(SUPPORTED_RUFF)["tool"]["ruff"]
+        and not (tool.keys() & {"pyright", "basedpyright"})
+        and all(tool.get(key) == value for key, value in supported.items())
     )
+
+
+def parse_warm_check(path: Path) -> list[str]:
+    """Only replay the reviewed Soldr extra, never arbitrary manifest commands."""
+    with path.open("rb") as stream:
+        manifest = tomllib.load(stream)
+    try:
+        lint = manifest["workspace"]["metadata"]["soldr"]["lint"]
+        extra = lint["extra"]
+    except (KeyError, TypeError) as exc:
+        raise OSError("unknown Soldr lint policy") from exc
+    command = [
+        "uvx",
+        "--from",
+        "https://github.com/forge-ci/pyrighter/releases/download/v0.4.0/pyrighter-0.4.0-py3-none-any.whl",
+        "pyrighter",
+    ]
+    if extra != [command] or lint.get("steps") != ["fmt", "clippy", "dylint", "python"]:
+        raise OSError("custom Soldr lint policy requires fresh lint")
+    return command
 
 
 def external_configs(home: Path) -> set[Path]:
@@ -111,10 +141,22 @@ def fingerprint() -> str:
     files: set[Path] = set()
     digest = hashlib.sha256()
     for directory, dirs, names in os.walk(ROOT, onerror=raise_error):
-        dirs[:] = [name for name in dirs if name not in OUTPUTS]
-        if any((Path(directory) / name).is_symlink() for name in dirs):
+        parent = Path(directory)
+        relative = parent.relative_to(ROOT)
+        dirs[:] = sorted(
+            name for name in dirs if (relative / name).as_posix() not in OUTPUTS
+        )
+        # Missing include roots can fail type checking even if they were empty.
+        if relative.parts and relative.parts[0] in {
+            "tests",
+            "tools",
+            "examples",
+            "python",
+        }:
+            digest.update(os.fsencode(relative) + b"\0")
+        if any((parent / name).is_symlink() for name in dirs):
             raise OSError("linked directory")
-        files.update(Path(directory) / name for name in names)
+        files.update(parent / name for name in names)
 
     # Include tracked files even under output directories.
     tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT, timeout=15)
@@ -124,14 +166,24 @@ def fingerprint() -> str:
     files.update(external_configs(home))
     project = ROOT / "pyproject.toml"
     policies = {
-        p for p in files if p.name in {"pyproject.toml", "ruff.toml", ".ruff.toml"}
+        p
+        for p in files
+        if p.name
+        in {
+            "pyproject.toml",
+            "ruff.toml",
+            ".ruff.toml",
+            "pyrightconfig.json",
+            "basedpyrightconfig.json",
+            "pyrighterconfig.json",
+        }
     }
     if (
         policies != {project}
         or project.is_symlink()
-        or not parse_supported_ruff(project)
+        or not parse_supported_python(project)
     ):
-        raise OSError("custom or nested Ruff policy requires fresh lint")
+        raise OSError("custom or nested Python policy requires fresh lint")
     # A linked worktree has a gitfile pointing at shared metadata.
     exclude = ROOT / os.fsdecode(
         subprocess.check_output(
@@ -225,8 +277,18 @@ def main(argv: list[str]) -> int:
         marker = marker_path()
         if marker:
             if not options.no_cache:
+                warm_check = parse_warm_check(ROOT / "Cargo.toml")
                 before = fingerprint()
                 if marker.is_file() and marker.read_bytes() == before.encode():
+                    # Imports can reach ignored build trees or installed packages.
+                    # Reuse other checks, but let Pyrighter resolve its full graph.
+                    print("$ rechecking Pyrighter imports", flush=True)
+                    result = subprocess.run(
+                        warm_check, cwd=ROOT, timeout=600, check=False
+                    )
+                    if result.returncode:
+                        marker.write_text("")
+                        return result.returncode
                     print("soldr lint --check: cache hit", flush=True)
                     return 0
             marker.write_text("")
