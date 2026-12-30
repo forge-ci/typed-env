@@ -61,6 +61,12 @@ class LintCacheTest(unittest.TestCase):
         return result.stdout
 
     def test_ci_reuse_and_failure(self) -> None:
+        # Exercise the supported policy without inheriting checkout overrides.
+        (self.root / "pyproject.toml").write_text(
+            '[tool.ruff]\ntarget-version = "py310"\n'
+            'extend-exclude = ["python/typed_env/generated.py"]\n'
+            '[tool.ruff.lint]\nselect = ["E4", "E7", "E9", "F", "I"]\n'
+        )
         self.check(1)
         self.assertIn("soldr lint --check: cache hit", self.check(1))
         stamp = self.source.stat()
