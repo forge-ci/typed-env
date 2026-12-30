@@ -42,16 +42,19 @@ class LintCacheTest(unittest.TestCase):
         self.source.parent.mkdir(parents=True)
         self.source.write_text("yes")
 
-    def check(self, count: int, *args: str, status: int = 0) -> None:
+    def check(self, count: int, *args: str, status: int = 0) -> str:
         result = subprocess.run(
             [sys.executable, "tools/lint.py", *args],
             cwd=self.root,
             env=self.env,
+            capture_output=True,
+            encoding="utf-8",
             timeout=15,
             check=False,
         )
-        self.assertEqual(result.returncode, status)
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         self.assertEqual(len(self.runs.read_text().splitlines()), count)
+        return result.stdout
 
     def test_ci_reuse_and_failure(self) -> None:
         self.check(1)
@@ -117,4 +120,81 @@ class LintCacheTest(unittest.TestCase):
         )
         self.check(1)
         self.check(2)
+        self.check(2)
+
+    def test_external_clippy_config(self) -> None:
+        self.tool.write_text(
+            self.tool.read_text().replace(
+                "exit 0",
+                'test "$SOLDR_VERDICTS" = off && grep -q bad "$PROBE" && exit 7\nexit 0',
+            )
+        )
+        external = self.root.parent / "config"
+        nested = external / "nested"
+        nested.mkdir(parents=True)
+        for i, (config, override) in enumerate(
+            (
+                (external / "clippy.toml", external),
+                (external / ".clippy.toml", nested),
+                (self.root.parent / ".clippy.toml", None),
+            )
+        ):
+            with self.subTest(path=config):
+                if override:
+                    self.env["CLIPPY_CONF_DIR"] = str(override)
+                else:
+                    self.env.pop("CLIPPY_CONF_DIR", None)
+                self.env["PROBE"] = str(config)
+                config.write_text("msrv = '1.85'\n")
+                self.check(2 * i + 1)
+                self.check(2 * i + 1)
+                config.write_text("msrv = 'bad!'\n")
+                self.check(2 * i + 2, status=7)
+
+    def test_ruff_import_discovery(self) -> None:
+        shutil.copy("pyproject.toml", self.root)
+        imports = self.root / "example.py"
+        imports.write_text("import assets\nimport thirdparty\n")
+        self.env["PATH"] = os.pathsep.join(
+            [str(self.tool.parent), str(Path(sys.executable).parent), self.env["PATH"]]
+        )
+        self.tool.write_text(
+            self.tool.read_text().replace(
+                "exit 0", "exec ruff check --select I001 example.py"
+            )
+        )
+        (self.root / "src").mkdir()
+        self.check(1)
+        self.check(1)
+        for i, parent in enumerate((self.root, self.root / "src")):
+            with self.subTest(parent=parent):
+                assets = parent / "assets"
+                assets.mkdir()
+                self.assertIn("I001", self.check(2 + 3 * i, status=1))
+                (assets / "README.md").touch()
+                self.assertIn("I001", self.check(3 + 3 * i, status=1))
+                assets.rename(self.root.parent / f"removed{i}")
+                self.check(4 + 3 * i)
+                self.check(4 + 3 * i)
+
+        # Prime a success with an empty first-party directory. Removing it
+        # must now invalidate the reverse classification as well.
+        imports.write_text("import thirdparty\n\nimport assets\n")
+        assets = self.root / "assets"
+        assets.mkdir()
+        self.check(8)
+        self.check(8)
+        (assets / "README.md").touch()
+        self.check(9)
+        self.check(9)
+        assets.rename(self.root.parent / "removed-package")
+        self.assertIn("I001", self.check(10, status=1))
+
+    def test_external_git_excludes(self) -> None:
+        metadata = self.root.parent / "metadata"
+        (self.root / ".git").rename(metadata)
+        (self.root / ".git").write_text(f"gitdir: {metadata}\n")
+        self.check(1)
+        self.check(1)
+        (metadata / "info" / "exclude").write_text("example.py\n")
         self.check(2)

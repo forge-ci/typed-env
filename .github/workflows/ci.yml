@@ -59,6 +59,8 @@ jobs:
           # Only this step can supply reuse state. Never restore it from the tree.
           TYPED_ENV_LINT_DIR=$(mktemp -d "$RUNNER_TEMP/typed-env.XXXXXXXX")
           export TYPED_ENV_LINT_DIR
+          # Stabilize source-root directory discovery before the first build.
+          mkdir -p target
           python3 tools/lint.py
           python3 tools/lint.py | grep -F 'soldr lint --check: cache hit'
           cp dylint/Cargo.toml "$TYPED_ENV_LINT_DIR/original"
