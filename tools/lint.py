@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -26,32 +27,98 @@ OUTPUTS = {
 }
 
 
-def fingerprint() -> str:
-    # Include tracked files even under output directories, plus new and ignored
-    # sources/configs. Never follow a checkout symlink into an unbounded tree.
-    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT, timeout=15)
-    files = {ROOT / os.fsdecode(name) for name in tracked.split(b"\0") if name}
+def external_configs(home: Path) -> set[Path]:
+    """Include possible discovery paths, even when a closer file shadows one."""
+    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    candidates: set[Path] = set()
+    cargo = Path(os.environ.get("CARGO_HOME", home / ".cargo"))
+    soldr = Path(os.environ.get("SOLDR_HOME", home / ".soldr"))
+    for directory in [cargo, soldr, *(parent / ".cargo" for parent in ROOT.parents)]:
+        candidates.update(directory / name for name in ("config", "config.toml"))
+
+    # Clippy starts at its override or the crate manifest and walks upward.
+    # Resolve relative overrides from both the workspace and member roots.
+    search = set(ROOT.parents)
+    for key in ("CLIPPY_CONF_DIR", "CARGO_MANIFEST_DIR"):
+        if value := os.environ.get(key):
+            for base in (ROOT, ROOT / "bindings", ROOT / "dylint"):
+                start = (base / value).resolve()
+                search.update((start, *start.parents))
+    for directory in search:
+        candidates.update(directory / name for name in ("clippy.toml", ".clippy.toml"))
+    for directory in (*ROOT.parents, home, xdg / "rustfmt"):
+        candidates.update(
+            directory / name for name in ("rustfmt.toml", ".rustfmt.toml")
+        )
+    for directory in (*ROOT.parents, xdg / "ruff"):
+        candidates.update(
+            directory / name
+            for name in (
+                "ruff.toml",
+                ".ruff.toml",
+                "pyproject.toml",
+                ".ignore",
+                ".gitignore",
+            )
+        )
+    candidates.add(xdg / "git" / "ignore")
+    candidates.add(ROOT / ".git" / "info" / "exclude")
+
+    files = set()
+    for path in candidates:
+        try:
+            path.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+        files.add(path)
+    return files
+
+
+@dataclass(frozen=True)
+class SourceTree:
+    files: set[Path]
+    topology: str
+
+
+def source_tree() -> SourceTree:
+    files: set[Path] = set()
+    digest = hashlib.sha256()
     for directory, dirs, names in os.walk(ROOT, onerror=raise_error):
+        # Ruff classifies imports using even empty namespace directories.
+        digest.update(os.fsencode(directory) + b"\0")
+        dirs.sort()
+        if Path(directory) in (ROOT, ROOT / "src"):
+            for name in dirs:
+                if name in OUTPUTS and name.isidentifier():
+                    digest.update(os.fsencode(Path(directory) / name) + b"\0")
         dirs[:] = [name for name in dirs if name not in OUTPUTS]
         if any((Path(directory) / name).is_symlink() for name in dirs):
             raise OSError("linked directory")
         files.update(Path(directory) / name for name in names)
 
+    # A new module file also changes how unchanged imports are classified.
+    for path in sorted(files):
+        if path.suffix in {".py", ".pyi"}:
+            digest.update(os.fsencode(path) + b"\0")
+    return SourceTree(files, digest.hexdigest())
+
+
+def fingerprint() -> str:
+    tree = source_tree()
+    files = tree.files
+    # Include tracked files even under output directories.
+    tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=ROOT, timeout=15)
+    files.update(ROOT / os.fsdecode(name) for name in tracked.split(b"\0") if name)
+    digest = hashlib.sha256(tracked)
+    digest.update(tree.topology.encode())
     home = Path.home()
-    cargo = Path(os.environ.get("CARGO_HOME", home / ".cargo"))
-    soldr = Path(os.environ.get("SOLDR_HOME", home / ".soldr"))
-    for directory in [cargo, soldr, *(parent / ".cargo" for parent in ROOT.parents)]:
-        for name in ("config", "config.toml"):
-            path = directory / name
-            if path.is_file():
-                files.add(path)
+    files.update(external_configs(home))
     for tool in ("soldr", "uv", "uvx", "dylint-link", "cargo-dylint", "ruff"):
         resolved = shutil.which(tool)
         if resolved:
             files.add(Path(resolved).resolve())
     files.add(Path(sys.executable).resolve())
 
-    digest = hashlib.sha256(tracked)
     digest.update(
         json.dumps([COMMAND, str(ROOT), dict(os.environ)], sort_keys=True).encode()
     )
@@ -99,6 +166,32 @@ def marker_path() -> Path | None:
     return marker
 
 
+def lint_environment(cache: Path) -> dict[str, str]:
+    env = os.environ.copy()
+    # Ruff's per-file cache can replay I001 across package discovery changes.
+    # Partition it by topology, retaining reuse across ordinary content edits.
+    try:
+        topology = source_tree().topology
+        env["RUFF_CACHE_DIR"] = str(cache / "ruff" / topology)
+    except OSError:
+        env["RUFF_NO_CACHE"] = "true"
+
+    # Soldr 0.9.70 replays Clippy even after an external clippy.toml edit.
+    # Only with external lint policy, require fresh verdicts on a wrapper miss.
+    try:
+        external = external_configs(Path.home())
+        needs_fresh = any(
+            path.name.lstrip(".") in {"clippy.toml", "rustfmt.toml"}
+            and not path.is_relative_to(ROOT)
+            for path in external
+        )
+    except (OSError, RuntimeError):
+        needs_fresh = True
+    if needs_fresh:
+        env["SOLDR_VERDICTS"] = "off"
+    return env
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--no-cache", action="store_true")
@@ -118,7 +211,11 @@ def main(argv: list[str]) -> int:
         marker = None
 
     print("$ soldr lint --check", flush=True)
-    rc = subprocess.run(COMMAND, cwd=ROOT, timeout=600, check=False).returncode
+    with tempfile.TemporaryDirectory() as scratch:
+        env = lint_environment(marker.parent if marker else Path(scratch))
+        rc = subprocess.run(
+            COMMAND, cwd=ROOT, env=env, timeout=600, check=False
+        ).returncode
     if rc == 0 and marker and before:
         try:
             if fingerprint() == before:
