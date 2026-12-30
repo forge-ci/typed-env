@@ -62,7 +62,6 @@ def external_configs(home: Path) -> set[Path]:
             )
         )
     candidates.add(xdg / "git" / "ignore")
-    candidates.add(ROOT / ".git" / "info" / "exclude")
 
     files = set()
     for path in candidates:
@@ -113,6 +112,14 @@ def fingerprint() -> str:
     digest.update(tree.topology.encode())
     home = Path.home()
     files.update(external_configs(home))
+    # A linked worktree has a gitfile pointing at shared metadata.
+    exclude = ROOT / os.fsdecode(
+        subprocess.check_output(
+            ["git", "rev-parse", "--git-path", "info/exclude"], cwd=ROOT, timeout=15
+        ).rstrip(b"\n")
+    )
+    if exclude.is_file():
+        files.add(exclude)
     for tool in ("soldr", "uv", "uvx", "dylint-link", "cargo-dylint", "ruff"):
         resolved = shutil.which(tool)
         if resolved:

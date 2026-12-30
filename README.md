@@ -36,8 +36,8 @@ workspace and of `CLIPPY_CONF_DIR`, plus rustfmt and Ruff discovery paths.
 Ruff’s file cache is partitioned by package layout. When an external Clippy
 or rustfmt policy is present, a helper miss requests fresh Soldr verdicts.
 Soldr 0.9.70 can otherwise replay Clippy after an external configuration edit.
-Compiler caching and worker scheduling remain enabled. The lint job checks a warm hit and rejects an invalid Dylint
-manifest. Only the trusted verifier can skip that job. `./push` runs Prooft
+Compiler caching and worker scheduling remain enabled. The lint job
+checks a warm hit and rejects an invalid Dylint manifest. Only the trusted verifier can skip that job. `./push` runs Prooft
 with the direct Soldr lane in `ci-attestations.yml` and never uses this marker.
 
 Workspace tests, examples, wheel builds and lint inherit Soldr scheduling,

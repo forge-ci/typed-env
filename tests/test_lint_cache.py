@@ -189,3 +189,12 @@ class LintCacheTest(unittest.TestCase):
         self.check(9)
         assets.rename(self.root.parent / "removed-package")
         self.assertIn("I001", self.check(10, status=1))
+
+    def test_external_git_excludes(self) -> None:
+        metadata = self.root.parent / "metadata"
+        (self.root / ".git").rename(metadata)
+        (self.root / ".git").write_text(f"gitdir: {metadata}\n")
+        self.check(1)
+        self.check(1)
+        (metadata / "info" / "exclude").write_text("example.py\n")
+        self.check(2)
