@@ -14,16 +14,33 @@ Run from the repository root with a fresh virtual environment.
 
 ```sh
 python3 tools/generate.py --check
-soldr cargo test --locked
-(cd dylint && soldr cargo test --locked)
+soldr cargo test --workspace --locked
+(cd dylint && env -u RUSTUP_TOOLCHAIN soldr cargo test --locked)
 soldr wheel
 uv pip install target/wheels/*.whl
 python -m unittest discover -s tests
 python -m typed_env.lint examples/compiler.py
 soldr cargo run --example compiler
 python examples/compiler.py
-python3 tools/lint.py # soldr lint --check (Rust + Python) with zccache fp caching
+python3 tools/lint.py # soldr lint --check (Rust + Python) with content-based reuse
 ```
+
+The helper stores a successful check in a private `~/.cache/typed-env-lint`
+directory locally. Use `--no-cache` to force the command. CI supplies a fresh
+`TYPED_ENV_LINT_DIR` outside the checkout for one job. Without that directory
+CI runs Soldr every time. A hit requires identical checkout inputs (including
+Dylint sources, manifests, lockfiles and toolchain pins), tools, configuration
+and environment. The lint job checks a warm hit and rejects an invalid Dylint
+manifest. Only the trusted verifier can skip that job. `./push` runs Prooft
+with the direct Soldr lane in `ci-attestations.yml` and never uses this marker.
+
+Workspace tests, examples, wheel builds and lint inherit Soldr scheduling,
+frontend and compiler cache defaults. Neither nextest profile limits threads.
+The separate Dylint crate needs its pinned nightly for compiler internals,
+`dylint-link` for library naming and release `opt-level = 0` for the compiler
+crash guard. Only its test command clears the inherited toolchain override.
+The schema’s zccache flags describe application inputs. The workflow’s uv
+cache stores Python dependencies.
 
 Run `python3 tools/generate.py` after editing [the schema](schema/zccache.toml).
 Use `python3 tools/generate.py --print-env-schema` for the registry JSON.
