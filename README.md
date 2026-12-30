@@ -44,9 +44,9 @@ Output exclusions use checkout-relative paths. For example, the root build
 directory `target/` is excluded while `tests/target/` is fingerprinted because
 Pyrighter analyzes files there, including untracked files. Imports can still
 reach build outputs and installed packages. On a hit the helper reuses the
-other checks and runs the pinned Pyrighter command again. An unrecognized
-Soldr lint plan falls back to the full command. Changed,
-inherited or nested policies run fresh checks. Cargo configurations with
+other checks and runs the pinned Pyrighter command again. Changes to Soldr’s
+`steps` or `extra` lists fall back to the full command. Custom, inherited or
+nested Python policies run fresh checks. Cargo configurations with
 includes or `[env].CLIPPY_CONF_DIR` also run fresh checks.
 Indirect Cargo policy and external
 Clippy or rustfmt settings require fresh Soldr verdicts on a helper miss.
