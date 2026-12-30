@@ -33,7 +33,18 @@ select = ["E4", "E7", "E9", "F", "I"]
 
 [tool.ruff]
 target-version = "py310"
-extend-exclude = ["python/typed_env/generated.py"]
+# Match the repository output exclusions without consulting user Git settings.
+respect-gitignore = false
+extend-exclude = [
+    "python/typed_env/generated.py", "target", ".cache", "__pycache__",
+    "*.egg-info", "build", ".venv", ".pytest_cache", ".ruff_cache",
+]
+# Only the named packages are first-party. Empty directories are irrelevant.
+src = []
+
+[tool.ruff.lint.isort]
+detect-same-package = false
+known-first-party = ["tools", "typed_env"]
 
 [tool.pyrighter]
 typeCheckingMode = "basic"

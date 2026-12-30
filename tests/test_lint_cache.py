@@ -8,6 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tools.lint import SUPPORTED_RUFF
+
 
 class LintCacheTest(unittest.TestCase):
     def setUp(self) -> None:
@@ -16,6 +18,7 @@ class LintCacheTest(unittest.TestCase):
         base = Path(temp.name)
         self.root = base / "repo"
         self.root.mkdir()
+        (self.root / "pyproject.toml").write_text(SUPPORTED_RUFF)
         subprocess.run(["git", "init", "-q"], cwd=self.root, check=True, timeout=10)
         (self.root / "tools").mkdir()
         shutil.copy("tools/lint.py", self.root / "tools")
@@ -61,12 +64,6 @@ class LintCacheTest(unittest.TestCase):
         return result.stdout
 
     def test_ci_reuse_and_failure(self) -> None:
-        # Exercise the supported policy without inheriting checkout overrides.
-        (self.root / "pyproject.toml").write_text(
-            '[tool.ruff]\ntarget-version = "py310"\n'
-            'extend-exclude = ["python/typed_env/generated.py"]\n'
-            '[tool.ruff.lint]\nselect = ["E4", "E7", "E9", "F", "I"]\n'
-        )
         self.check(1)
         self.assertIn("soldr lint --check: cache hit", self.check(1))
         stamp = self.source.stat()
@@ -90,7 +87,9 @@ class LintCacheTest(unittest.TestCase):
             ),
             2,
         ):
-            (self.root / name).touch()
+            (self.root / name).write_text(
+                "# changed\n" + (SUPPORTED_RUFF if name == "pyproject.toml" else "")
+            )
             self.check(count)
         self.tool.write_text(self.tool.read_text() + "# upgraded\n")
         self.check(7)
@@ -162,36 +161,23 @@ class LintCacheTest(unittest.TestCase):
                 self.check(2 * i + 2, status=7)
 
     def test_ruff_import_discovery(self) -> None:
-        (self.root / "pyproject.toml").write_text('[tool.ruff.lint]\nselect = ["I"]\n')
+        self.use_ruff()
         imports = self.root / "example.py"
         imports.write_text("import assets\nimport thirdparty\n")
-        self.use_ruff()
-        (self.root / "src").mkdir()
-        self.check(1)
         self.check(1)
         for i, parent in enumerate((self.root, self.root / "src")):
-            with self.subTest(parent=parent):
-                assets = parent / "assets"
-                assets.mkdir()
-                self.assertIn("I001", self.check(2 + 3 * i, status=1))
-                (assets / "README.md").touch()
-                self.assertIn("I001", self.check(3 + 3 * i, status=1))
-                assets.rename(self.root.parent / f"removed{i}")
-                self.check(4 + 3 * i)
-                self.check(4 + 3 * i)
-
-        # Prime a success with an empty first-party directory. Removing it
-        # must now invalidate the reverse classification as well.
+            assets = parent / "assets"
+            assets.mkdir(parents=True)
+            self.check(1 + 2 * i)
+            (assets / "README.md").touch()
+            self.check(2 + 2 * i)
+            assets.rename(self.root.parent / f"removed{i}")
+            self.check(3 + 2 * i)
+        # A forced check must agree with the cached classification.
+        (self.root / "assets").mkdir()
+        self.check(6, "--no-cache")
         imports.write_text("import thirdparty\n\nimport assets\n")
-        assets = self.root / "assets"
-        assets.mkdir()
-        self.check(8)
-        self.check(8)
-        (assets / "README.md").touch()
-        self.check(9)
-        self.check(9)
-        assets.rename(self.root.parent / "removed-package")
-        self.assertIn("I001", self.check(10, status=1))
+        self.assertIn("I001", self.check(7, status=1))
 
     def test_external_git_excludes(self) -> None:
         metadata = self.root.parent / "metadata"
@@ -202,14 +188,12 @@ class LintCacheTest(unittest.TestCase):
         (metadata / "info" / "exclude").write_text("example.py\n")
         self.check(2)
 
-    def use_ruff(self, flags: str = "--select I001") -> None:
+    def use_ruff(self, flags: str = "--select I001", path: str = "example.py") -> None:
         self.env["PATH"] = os.pathsep.join(
             [str(self.tool.parent), str(Path(sys.executable).parent), self.env["PATH"]]
         )
         self.tool.write_text(
-            self.tool.read_text().replace(
-                "exit 0", f"exec ruff check {flags} example.py"
-            )
+            self.tool.read_text().replace("exit 0", f"exec ruff check {flags} {path}")
         )
 
     def test_ruff_restored_timestamp(self) -> None:
@@ -233,9 +217,9 @@ class LintCacheTest(unittest.TestCase):
         policy = self.root.parent / "policy.toml"
         policy.write_text('lint.select = ["E4"]\n')
         self.check(1)
-        self.check(1)
+        self.check(2)
         policy.write_text('lint.select = ["I001"]\n')
-        self.assertIn("I001", self.check(2, status=1))
+        self.assertIn("I001", self.check(3, status=1))
 
     def test_cargo_clippy_policy(self) -> None:
         cargo = self.root / ".cargo"
@@ -293,3 +277,37 @@ class LintCacheTest(unittest.TestCase):
         self.check(2)
         self.source.write_text("bad")
         self.check(3, status=9)
+
+    def test_git_global_excludes(self) -> None:
+        self.use_ruff(path="--exclude tools .")
+        (self.root / "pyproject.toml").write_text('[tool.ruff.lint]\nselect = ["I"]\n')
+        (self.root / "example.py").write_text("import sys\nimport os\n")
+        excludes = self.root.parent / "external-ignore"
+        (self.root.parent / ".gitconfig").write_text(
+            f"[core]\nexcludesFile = {excludes}\n"
+        )
+        excludes.write_text("example.py\n")
+        self.check(1)
+        excludes.write_text("")
+        self.assertIn("I001", self.check(2, status=1))
+
+    def test_nested_project_target(self) -> None:
+        self.use_ruff(path="python")
+        shutil.copy(".gitignore", self.root)
+        package = self.root / "python"
+        package.mkdir()
+        (package / "ruff.toml").write_text('lint.select = ["I"]\n')
+        (package / "example.py").write_text("import target\nimport thirdparty\n")
+        self.check(1)
+        (package / "target").mkdir()
+        self.assertIn("I001", self.check(2, status=1))
+
+    def test_supported_ruff_ignores_global_exclusions(self) -> None:
+        self.use_ruff(path=".")
+        (self.root / "example.py").write_text("import sys\nimport os\n")
+        excludes = self.root.parent / "external-ignore"
+        (self.root.parent / ".gitconfig").write_text(
+            f"[core]\nexcludesFile = {excludes}\n"
+        )
+        excludes.write_text("example.py\n")
+        self.assertIn("example.py", self.check(1, status=1))

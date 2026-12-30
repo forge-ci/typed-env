@@ -35,31 +35,34 @@ def parse_cargo_indirection(path: Path) -> bool:
     return "include" in config or not isinstance(env, dict) or "CLIPPY_CONF_DIR" in env
 
 
-def parse_ruff_parent(path: Path) -> str | None:
+# Keep the fast path limited to the reviewed, filesystem-independent policy.
+# A policy change remains valid for Soldr even before reuse is reviewed.
+SUPPORTED_RUFF = """
+[tool.ruff]
+target-version = "py310"
+respect-gitignore = false
+extend-exclude = [
+    "python/typed_env/generated.py", "target", ".cache", "__pycache__",
+    "*.egg-info", "build", ".venv", ".pytest_cache", ".ruff_cache",
+]
+src = []
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.isort]
+detect-same-package = false
+known-first-party = ["tools", "typed_env"]
+"""
+
+
+def parse_supported_ruff(path: Path) -> bool:
     with path.open("rb") as stream:
-        config = tomllib.load(stream)
-    if path.name == "pyproject.toml":
-        tool = config.get("tool", {})
-        if not isinstance(tool, dict):
-            raise OSError("invalid tool settings")
-        config = tool.get("ruff", {})
-    if not isinstance(config, dict):
-        raise OSError("invalid Ruff settings")
-    # Only reuse the discovery model exercised by this repo. In particular,
-    # src (including globs), namespace-packages and cache-dir can point at
-    # inputs or mutable cache state outside our walk. Check inherited files too.
-    supported = {"extend", "target-version", "extend-exclude", "lint"}
-    lint = config.get("lint", {})
-    if (
-        config.keys() - supported
-        or not isinstance(lint, dict)
-        or lint.keys() - {"select"}
-    ):
-        raise OSError("custom Ruff settings require fresh lint")
-    value = config.get("extend")
-    if value is None or isinstance(value, str):
-        return value
-    raise OSError("invalid Ruff extension")
+        tool = tomllib.load(stream).get("tool", {})
+    return (
+        isinstance(tool, dict)
+        and tool.get("ruff") == tomllib.loads(SUPPORTED_RUFF)["tool"]["ruff"]
+    )
 
 
 def external_configs(home: Path) -> set[Path]:
@@ -94,19 +97,6 @@ def external_configs(home: Path) -> set[Path]:
         candidates.update(
             directory / name for name in ("rustfmt.toml", ".rustfmt.toml")
         )
-    for directory in (*ROOT.parents, xdg / "ruff"):
-        candidates.update(
-            directory / name
-            for name in (
-                "ruff.toml",
-                ".ruff.toml",
-                "pyproject.toml",
-                ".ignore",
-                ".gitignore",
-            )
-        )
-    candidates.add(xdg / "git" / "ignore")
-
     files = set()
     for path in candidates:
         try:
@@ -117,34 +107,10 @@ def external_configs(home: Path) -> set[Path]:
     return files
 
 
-def ruff_parents(path: Path) -> set[Path]:
-    """Follow literal Ruff extend chains. Defer dynamic paths to Ruff."""
-    parents: set[Path] = set()
-    while True:
-        if path.is_symlink() or not path.is_file():
-            raise OSError("unsupported Ruff policy")
-        value = parse_ruff_parent(path)
-        if value is None:
-            return parents
-        if "$" in value or "~" in value:
-            raise OSError("dynamic Ruff extension")
-        path = path.parent / value
-        if path in parents or len(parents) >= 32:
-            raise OSError("unresolved Ruff extension chain")
-        parents.add(path)
-
-
 def fingerprint() -> str:
     files: set[Path] = set()
     digest = hashlib.sha256()
     for directory, dirs, names in os.walk(ROOT, onerror=raise_error):
-        # Ruff classifies imports using even empty namespace directories.
-        digest.update(os.fsencode(directory) + b"\0")
-        dirs.sort()
-        if Path(directory) in (ROOT, ROOT / "src"):
-            for name in dirs:
-                if name in OUTPUTS and name.isidentifier():
-                    digest.update(os.fsencode(Path(directory) / name) + b"\0")
         dirs[:] = [name for name in dirs if name not in OUTPUTS]
         if any((Path(directory) / name).is_symlink() for name in dirs):
             raise OSError("linked directory")
@@ -156,9 +122,16 @@ def fingerprint() -> str:
     digest.update(tracked)
     home = Path.home()
     files.update(external_configs(home))
-    for path in sorted(files):
-        if path.name in {"pyproject.toml", "ruff.toml", ".ruff.toml"}:
-            files.update(ruff_parents(path))
+    project = ROOT / "pyproject.toml"
+    policies = {
+        p for p in files if p.name in {"pyproject.toml", "ruff.toml", ".ruff.toml"}
+    }
+    if (
+        policies != {project}
+        or project.is_symlink()
+        or not parse_supported_ruff(project)
+    ):
+        raise OSError("custom or nested Ruff policy requires fresh lint")
     # A linked worktree has a gitfile pointing at shared metadata.
     exclude = ROOT / os.fsdecode(
         subprocess.check_output(

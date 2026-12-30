@@ -30,19 +30,19 @@ directory locally. Use `--no-cache` to force the command. CI supplies a fresh
 `TYPED_ENV_LINT_DIR` outside the checkout for one job. Without that directory
 CI runs Soldr every time. A hit requires identical checkout inputs (including
 Dylint sources, manifests, lockfiles and toolchain pins), tools, configuration
-and environment. The key includes empty directories because Ruff uses them
-to classify imports. It also covers Clippy configuration in ancestors of the
-workspace and of `CLIPPY_CONF_DIR`, plus rustfmt and Ruff discovery paths.
-Ruff’s file cache uses the full content fingerprint, including inherited
-Ruff policy, so restored timestamps cannot hide edits. Local entries accumulate
-under `~/.cache/typed-env-lint/ruff/`. You can clear that directory between
-runs to reclaim space.
+and environment. This includes Clippy configuration in ancestors of the
+workspace and of `CLIPPY_CONF_DIR`, plus rustfmt configuration. Ruff’s file
+cache uses the full content fingerprint so restored timestamps cannot hide
+edits. Clear `~/.cache/typed-env-lint/ruff/` between runs to reclaim space.
 
-Reuse supports the repository’s default Ruff source roots, target version,
-exclusion patterns, lint selection and literal policy inheritance. Custom
-settings such as `src` can change import classification outside the checkout.
-They run fresh checks, as do dynamic Ruff extensions and Cargo configurations
-with includes or `[env].CLIPPY_CONF_DIR`. Indirect Cargo policy and external
+The project names `tools` and `typed_env` as first-party imports and disables
+automatic source-root and same-package discovery. Ruff uses explicit output
+and generated-file exclusions, so local directories and Git ignore preferences
+cannot change import grouping or hide source files. The wrapper only reuses
+results for the reviewed root Ruff settings in `tools/lint.py`. Changed,
+inherited or nested policies run fresh checks. Cargo configurations with
+includes or `[env].CLIPPY_CONF_DIR` also run fresh checks.
+Indirect Cargo policy and external
 Clippy or rustfmt settings require fresh Soldr verdicts on a helper miss.
 Soldr 0.9.70 can otherwise replay Clippy after an external configuration edit.
 Compiler caching and worker scheduling remain enabled.
