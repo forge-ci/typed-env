@@ -27,11 +27,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: forge-ci/ci.yml
-          ref: f89084d7683fd3313f7850b40ba4ee81337d3cd5
+          ref: 0be03ae22910d4dbcae02a4211e305dc239fb508
           path: .ci-lint
           persist-credentials: false
       - id: verify
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           PYTHONPATH: .ci-lint
         run: python3 -P -m ci_lint local-gate verify --repo . --trust --github-output
 
