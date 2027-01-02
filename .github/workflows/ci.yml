@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "23 7 * * *"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -54,6 +57,9 @@ jobs:
           python-version: "3.12"
           enable-cache: true
 
+      - name: Check generated schema files
+        run: python3 tools/generate.py --check
+
       # GATE-023: main lints for real, without the wrapper's result reuse.
       - name: Lint main (soldr lint)
         if: github.event_name == 'push'
@@ -87,8 +93,10 @@ jobs:
           fi
           grep -F 'invalid-lint-probe' "$TYPED_ENV_LINT_DIR/probe"
 
+  # Compiles the product, so nightly and manual runs only (GEN-047).
   rust:
     name: Rust
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -96,9 +104,6 @@ jobs:
 
       - name: Set up soldr
         uses: forge-ci/setup-soldr@v0
-
-      - name: Check generated schema files
-        run: python3 tools/generate.py --check
 
       - name: Run Rust workspace tests
         run: soldr cargo test --workspace --locked -- --quiet
@@ -110,8 +115,10 @@ jobs:
         working-directory: dylint
         run: env -u RUSTUP_TOOLCHAIN soldr cargo test --locked -- --quiet
 
+  # Compiles the product, so nightly and manual runs only (GEN-047).
   python:
     name: Python
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
